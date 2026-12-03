@@ -6,6 +6,7 @@ _remnasuper_load_system_modules() {
 
     source "$module_dir/services.sh"
     source "$module_dir/smtp_egress.sh"
+    source "$module_dir/ufw.sh"
     source "$module_dir/node_port.sh"
     source "$module_dir/provisioning.sh"
     source "$module_dir/relay_deploy.sh"

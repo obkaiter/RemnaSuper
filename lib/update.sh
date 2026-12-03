@@ -78,9 +78,10 @@ install_from_dir() (
         error "В архиве обновления нет обязательных файлов."
         return 1
     fi
-    for file in config ui common update logs system geofiles menu system/relay_deploy; do
-        if [[ ! -s "$src_dir/lib/$file.sh" ]]; then
-            error "В архиве обновления нет обязательного файла lib/$file.sh."
+    for file in config.sh ui.sh common.sh update.sh logs.sh system.sh geofiles.sh menu.sh \
+        system/relay_deploy.sh system/ufw.sh system/ufw_rules.py menu/ufw.sh; do
+        if [[ ! -s "$src_dir/lib/$file" ]]; then
+            error "В архиве обновления нет обязательного файла lib/$file."
             return 1
         fi
     done

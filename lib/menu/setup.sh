@@ -9,6 +9,7 @@ show_vps_setup_menu() {
     menu_item 3 "Отключить IPv6"
     menu_item 4 "Установить fail2ban"
     menu_item 5 "Ограничить исходящий SMTP"
+    menu_item 6 "Настройка ufw"
 
     menu_section "Навигация"
     menu_back_item
@@ -33,6 +34,7 @@ vps_setup_menu() {
                 "Будет установлен fail2ban, включена защита SSH с четырьмя попытками входа за 10 минут и блокировкой на один час, после чего сервис будет добавлен в автозапуск и запущен." \
                 install_fail2ban ;;
             5) smtp_egress_menu ;;
+            6) ufw_menu ;;
             0) return ;;
         esac
     done
