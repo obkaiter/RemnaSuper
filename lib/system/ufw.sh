@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
 
 ufw_rules() {
+    local ufw_path
+
+    ufw_path="$(type -P ufw)" || return 1
     LC_ALL=C.UTF-8 /usr/bin/python3 -IB -c '
 import sys
 
+sys.argv[0] = sys.argv.pop(1)
 sys.path.append(sys.argv.pop(1))
 from ufw_rules import run_ufw_command
 
 raise SystemExit(run_ufw_command(*sys.argv[1:]))
-' "$REMNASUPER_APP_DIR/lib/system" "$@"
+' "$ufw_path" "$REMNASUPER_APP_DIR/lib/system" "$@"
 }
 
 ufw_ssh_ports() {
