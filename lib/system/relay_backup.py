@@ -340,6 +340,10 @@ def configure_telegram(settings):
     require_packages('curl', 'gnupg')
     store_settings(settings)
     print('Отчёты в Telegram настроены.')
+    message = 'RemnaSuper · Бекапы релея\nТестовое сообщение. Доставка отчётов работает.'
+    if not send_telegram(settings['telegram'], 'sendMessage', {'text': message}):
+        raise BackupError('Настройки сохранены. Тестовое сообщение не доставлено. Проверьте токен, чат, тему и доступ к сети.')
+    print('Тестовое сообщение отправлено.')
 
 
 def gpg_file(source, destination, password, encrypt, scratch):
@@ -359,22 +363,30 @@ def gpg_file(source, destination, password, encrypt, scratch):
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def send_archive(encrypted, telegram):
-    if encrypted.stat().st_size > 50_000_000:
-        raise BackupError('Зашифрованный архив превышает лимит Telegram 50 МБ. Бекап сохранён локально.')
-    endpoint = f'url = "https://api.telegram.org/bot{telegram["token"]}/sendDocument"\n'
-    caption = f'Бекап релея RemnaSuper · {datetime.now(timezone.utc):%Y-%m-%d %H:%M UTC}'
-    options = ['--form-string', f'chat_id={telegram["chat"]}', '--form-string', f'caption={caption}',
-               '--form', f'document=@{encrypted}']
-    if telegram['topic'] is not None:
-        options += ['--form-string', f'message_thread_id={telegram["topic"]}']
-    response = subprocess.run(('curl', '-q', '--silent', '--connect-timeout', '15', '--max-time', '600',
+def send_telegram(telegram, method, fields, *, document=None, timeout=30):
+    endpoint = f'url = "https://api.telegram.org/bot{telegram["token"]}/{method}"\n'
+    fields = {'chat_id': telegram['chat'], **fields}
+    if telegram['topic'] not in (None, 1):
+        fields['message_thread_id'] = telegram['topic']
+    options = []
+    for name, value in fields.items():
+        options.extend(('--form-string', f'{name}={value}'))
+    if document is not None:
+        options.extend(('--form', f'document=@{document}'))
+    response = subprocess.run(('curl', '-q', '--silent', '--connect-timeout', '15', '--max-time', str(timeout),
                                '--config', '-', *options), input=endpoint.encode('utf-8'), stdout=subprocess.PIPE)
     try:
         body = json.loads(response.stdout)
     except ValueError:
-        body = {}
-    if response.returncode or not isinstance(body, dict) or body.get('ok') is not True:
+        return False
+    return response.returncode == 0 and isinstance(body, dict) and body.get('ok') is True
+
+
+def send_archive(encrypted, telegram):
+    if encrypted.stat().st_size > 50_000_000:
+        raise BackupError('Зашифрованный архив превышает лимит Telegram 50 МБ. Бекап сохранён локально.')
+    caption = f'Бекап релея RemnaSuper · {datetime.now(timezone.utc):%Y-%m-%d %H:%M UTC}'
+    if not send_telegram(telegram, 'sendDocument', {'caption': caption}, document=encrypted, timeout=600):
         raise BackupError('Telegram не принял архив. Проверьте токен, чат, тему и доступ к сети. Бекап сохранён локально.')
     print('Зашифрованный архив отправлен в Telegram.')
 
