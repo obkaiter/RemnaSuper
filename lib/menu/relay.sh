@@ -6,6 +6,7 @@ show_relay_menu() {
     menu_item 1 "Первоначальная настройка"
     menu_item 2 "Обслуживание HAProxy"
     menu_item 3 "Просмотр статистики"
+    menu_item 4 "Бекапы"
     menu_section "Навигация"
     menu_back_item
 }
@@ -145,6 +146,7 @@ relay_menu() {
             1) relay_installation_menu ;;
             2) relay_maintenance_menu ;;
             3) relay_traffic_menu ;;
+            4) relay_backup_menu ;;
             0) return ;;
         esac
     done

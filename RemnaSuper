@@ -31,6 +31,10 @@ source "$APP_DIR/lib/menu.sh"
 
 main() {
     check_root "$0"
+    if [[ "${1:-}" == --relay-backup && $# == 1 ]]; then
+        relay_backup_command create
+        return
+    fi
     show_startup
     if ! check_for_updates auto "$@" && [[ -t 0 && -t 1 ]]; then
         pause

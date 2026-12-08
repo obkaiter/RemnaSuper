@@ -362,6 +362,7 @@ remove_relay_haproxy() (
     if relay_service_registered && [[ -f "$RELAY_SERVICE_LINK" ]]; then
         backup_config_file "$RELAY_SERVICE_LINK" '' "$RELAY_DIR/backups" || return 1
     fi
+    stop_relay_backup_schedule || return 1
     if relay_package_installed haproxy; then
         check_command apt-get && apt-get remove -y haproxy || return 1
     fi

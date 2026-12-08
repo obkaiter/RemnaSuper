@@ -212,6 +212,7 @@ remove_remnasuper_relay_nginx() (
 )
 
 remove_remnasuper_relay() {
+    stop_relay_backup_schedule || return 1
     if [[ -e "$RELAY_ACME_CRON" || -L "$RELAY_ACME_CRON" ]]; then
         if [[ -L "$RELAY_ACME_CRON" ]] || ! cmp -s "$RELAY_ACME_CRON" <(render_relay_acme_cron); then
             error "Не удалось подтвердить принадлежность задания $RELAY_ACME_CRON."

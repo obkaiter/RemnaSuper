@@ -18,6 +18,7 @@ _remnasuper_load_menu_modules() {
     source "$module_dir/diagnostics.sh"
     source "$module_dir/relay.sh"
     source "$module_dir/relay_traffic.sh"
+    source "$module_dir/relay_backup.sh"
     source "$module_dir/main.sh"
 }
 
