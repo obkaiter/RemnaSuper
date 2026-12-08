@@ -62,11 +62,12 @@ menu_section() {
 
 menu_item() {
     local color="${3:-$'\e[0;37m'}"
-    local label
-    printf -v label '    %b%s%b' "$color" "$2" "$NC"
-    menu_positions+=("${#menu_rows[@]}")
+    local row="${#menu_rows[@]}"
+
+    printf -v 'menu_rows[row]' '    %b%s%b' "$color" "$2" "$NC"
+    printf -v 'menu_selected_rows[row]' ' %b▸%b %b\e[7m %s %b' "$color" "$NC" "$color" "$2" "$NC"
+    menu_positions+=("$row")
     menu_values+=("$1")
-    menu_rows+=("$label")
 }
 
 menu_danger_item() {
@@ -100,7 +101,7 @@ _select_menu() (
     local default_value="$1" render_menu="$2"
     shift 2
 
-    local -a menu_rows=() menu_positions=() menu_values=()
+    local -a menu_rows=() menu_selected_rows=() menu_positions=() menu_values=()
     local key terminal_state terminal_size terminal_height visible_rows selected_row row frame
     local rendered_size rendered_selected_row previous_offset selected_offset
     local selected=0 first_row=0 rendered_first_row=-1 rendered_rows=0
@@ -147,8 +148,10 @@ _select_menu() (
             if (( selected_row != rendered_selected_row )); then
                 previous_offset=$((rendered_rows - (rendered_selected_row - first_row)))
                 selected_offset=$((rendered_rows - (selected_row - first_row)))
-                printf -v frame '\r\e[%dA    \r\e[%dB' "$previous_offset" "$previous_offset"
-                printf -v frame '%s\e[%dA  %b→%b \r\e[%dB' "$frame" "$selected_offset" "$GREEN" "$NC" "$selected_offset"
+                printf -v frame '\r\e[%dA\e[2K%s\r\e[%dB' \
+                    "$previous_offset" "${menu_rows[rendered_selected_row]}" "$previous_offset"
+                printf -v frame '%s\e[%dA\e[2K%s\r\e[%dB' \
+                    "$frame" "$selected_offset" "${menu_selected_rows[selected_row]}" "$selected_offset"
             fi
         else
             if (( rendered_rows )); then
@@ -156,7 +159,7 @@ _select_menu() (
             fi
             for ((row = first_row; row < first_row + visible_rows && row < ${#menu_rows[@]}; row++)); do
                 if (( row == selected_row )); then
-                    printf -v frame '%s\e[2K  %b→%b %s\r\n' "$frame" "$GREEN" "$NC" "${menu_rows[row]:4}"
+                    frame+=$'\e[2K'"${menu_selected_rows[row]}"$'\r\n'
                 else
                     frame+=$'\e[2K'"${menu_rows[row]}"$'\r\n'
                 fi
