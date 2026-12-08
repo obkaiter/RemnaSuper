@@ -20,7 +20,7 @@ show_relay_maintenance_menu() {
     menu_item 2 "Лимит скорости"
     menu_item 3 "Состояние HAProxy"
     menu_item 4 "Проверить Stats Socket"
-    menu_item 5 "Просмотреть конфигурацию HAProxy"
+    menu_item 5 "Отредактировать конфигурацию HAProxy"
     menu_item 6 "Просмотреть логи HAProxy"
     menu_item 7 "Просмотр статистики"
     menu_item 8 "Создать резервную копию SQLite"
@@ -205,21 +205,6 @@ relay_install_site_action() {
     pause
 }
 
-relay_view_haproxy_config() {
-    local status
-
-    check_command nano || { pause; return 1; }
-    if [[ ! -f "$RELAY_HAPROXY_CONFIG" || ! -r "$RELAY_HAPROXY_CONFIG" ]]; then
-        error "Не удалось прочитать конфигурацию HAProxy: $RELAY_HAPROXY_CONFIG."
-        pause
-        return 1
-    fi
-    nano --view -- "$RELAY_HAPROXY_CONFIG"
-    status=$?
-    pause
-    return "$status"
-}
-
 relay_installation_menu() {
     local choice
 
@@ -252,8 +237,14 @@ relay_maintenance_menu() {
             2) relay_bandwidth_menu ;;
             3) systemctl --no-pager status haproxy; pause ;;
             4) relay_traffic_command probe; pause ;;
-            5) relay_view_haproxy_config ;;
-            6) journalctl -u haproxy.service -n 200 --no-pager | relay_page; pause ;;
+            5)
+                if confirm_action "Отредактировать конфигурацию HAProxy" \
+                    "Nano откроет копию $RELAY_HAPROXY_CONFIG. Сохраните правки Ctrl+O и выйдите Ctrl+X. RemnaSuper проверит копию и при успешной проверке сохранит резервную копию в $RELAY_DIR/backups, заменит конфигурацию и перезапустит HAProxy. Служба займёт порты из новой конфигурации. Текущие соединения прервутся, счётчики HAProxy сбросятся. Если перезапуск не удастся, RemnaSuper восстановит прежнюю конфигурацию."; then
+                    edit_relay_haproxy_config
+                    pause
+                fi
+                ;;
+            6) view_relay_haproxy_logs ;;
             7) relay_traffic_menu ;;
             8) run_action "Резервная копия SQLite" "Снимок базы будет сохранён в $RELAY_DIR/backups." relay_traffic_command backup; pause ;;
             9)

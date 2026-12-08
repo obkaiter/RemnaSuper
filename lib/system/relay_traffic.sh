@@ -9,7 +9,7 @@ relay_traffic_command() {
 }
 
 check_relay_haproxy_config() {
-    (cd / && run_relay_haproxy -c -f "$RELAY_HAPROXY_CONFIG")
+    (cd / && run_relay_haproxy -c -f "${1:-$RELAY_HAPROXY_CONFIG}")
 }
 
 prepare_relay_socket_directory() {
@@ -42,6 +42,59 @@ relay_haproxy_service() (
     fi
     systemctl "$action" haproxy
 )
+
+edit_relay_haproxy_config() (
+    local draft_dir draft original current
+    local PATH="$PATH:/usr/sbin:/sbin"
+
+    lock_relay && check_command nano && check_command haproxy &&
+        check_command systemctl && check_command sha256sum || return 1
+    if [[ ! -f "$RELAY_HAPROXY_CONFIG" || ! -r "$RELAY_HAPROXY_CONFIG" || -L "$RELAY_HAPROXY_CONFIG" ]]; then
+        error "Для редактирования нужен доступный обычный файл $RELAY_HAPROXY_CONFIG."
+        return 1
+    fi
+    draft_dir="$(mktemp -d "${RELAY_HAPROXY_CONFIG%/*}/.remnasuper-edit.XXXXXXXX")" || return 1
+    trap 'if [[ "$draft_dir" == "${RELAY_HAPROXY_CONFIG%/*}/.remnasuper-edit."???????? ]]; then rm -rf -- "$draft_dir"; fi' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    draft="$draft_dir/${RELAY_HAPROXY_CONFIG##*/}"
+    (umask 077; cat -- "$RELAY_HAPROXY_CONFIG" > "$draft") || return 1
+    original="$(sha256sum < "$draft")" || return 1
+    nano --ignorercfiles -- "$draft" || return 1
+    if [[ ! -f "$draft" || -L "$draft" ]]; then
+        error "Не удалось прочитать сохранённую копию конфигурации HAProxy."
+        return 1
+    fi
+    if cmp -s -- "$draft" "$RELAY_HAPROXY_CONFIG"; then
+        info "Изменений в конфигурации HAProxy нет."
+        return 0
+    fi
+    current="$(sha256sum < "$RELAY_HAPROXY_CONFIG")" || return 1
+    if [[ "$current" != "$original" ]]; then
+        error "Конфигурация HAProxy изменилась во время редактирования. Откройте её заново."
+        return 1
+    fi
+    if ! commit_relay_config --restart 0 cat -- "$draft"; then
+        error "Не удалось применить правки конфигурации HAProxy."
+        return 1
+    fi
+    success "Конфигурация сохранена. HAProxy перезапущен."
+)
+
+view_relay_haproxy_logs() {
+    local status=0
+
+    check_command journalctl && check_command python3 || { pause; return 1; }
+    trap ':' INT
+    python3 -B "$REMNASUPER_APP_DIR/lib/system/relay_journal.py" || status=$?
+    trap - INT
+    if (( status && status != 130 )); then
+        error "Не удалось продолжить просмотр журнала HAProxy."
+        pause
+        return "$status"
+    fi
+}
 
 relay_local_syslog_config() {
     local source="$1" require_target="${2:-0}" status

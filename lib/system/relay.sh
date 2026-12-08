@@ -517,7 +517,7 @@ cleanup_relay_config() {
             return
         fi
         if (( was_active && ! offline )); then
-            systemctl reload haproxy || error "Не удалось перечитать прежнюю конфигурацию HAProxy."
+            systemctl "$service_action" haproxy || error "Не удалось запустить HAProxy с прежней конфигурацией."
         elif (( ! offline )); then
             systemctl stop haproxy || error "Не удалось остановить HAProxy."
         fi
@@ -526,6 +526,11 @@ cleanup_relay_config() {
 }
 
 commit_relay_config() (
+    local service_action=reload
+    if [[ "$1" == --restart ]]; then
+        service_action=restart
+        shift
+    fi
     local offline="$1" generator="$2"
     shift 2
     local candidate backup_file='' was_active=0 applied=0 previous_worker=''
@@ -533,6 +538,7 @@ commit_relay_config() (
     prepare_relay_directories || return 1
     candidate="$(mktemp "${RELAY_HAPROXY_CONFIG}.XXXXXX")" || return 1
     trap cleanup_relay_config EXIT
+    trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
     "$generator" "$@" > "$candidate" || return 1
@@ -543,7 +549,7 @@ commit_relay_config() (
         error "Не удалось изменить символическую ссылку $RELAY_HAPROXY_CONFIG."
         return 1
     fi
-    if (( ! offline )) && ! (cd / && run_relay_haproxy -c -f "$candidate"); then
+    if (( ! offline )) && ! check_relay_haproxy_config "$candidate"; then
         error "Конфигурация HAProxy не прошла проверку."
         return 1
     fi
@@ -572,8 +578,8 @@ commit_relay_config() (
         applied=1
         return 0
     fi
-    if (( was_active )); then
-        systemctl reload haproxy || return 1
+    if (( was_active )) || [[ "$service_action" == restart ]]; then
+        systemctl "$service_action" haproxy || return 1
     else
         systemctl start haproxy || return 1
     fi
