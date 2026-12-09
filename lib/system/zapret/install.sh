@@ -1,221 +1,109 @@
 #!/usr/bin/env bash
 
+_install_zapret() (
+    local staging source_dir release_url units tables
+    local packages=()
+    local deployed=0
+    local installed=0
+
+    check_zapret_systemd &&
+        check_command apt-get && check_command tar &&
+        check_command sha256sum && check_command realpath && check_command findmnt || return 1
+
+    if is_managed_zapret; then
+        check_zapret_installation || return 1
+        if systemctl enable --now "$ZAPRET_SERVICE" && check_zapret_running; then
+            success "Служба zapret2 запущена и включена в автозагрузку."
+            return 0
+        fi
+        error "Не удалось запустить zapret2. Проверьте состояние службы."
+        return 1
+    fi
+
+    units="$(systemctl list-unit-files --type=service --no-legend --no-pager)" || return 1
+    if [[ -e "$ZAPRET_DIR" || -L "$ZAPRET_DIR" ]] ||
+        awk -v service="$ZAPRET_SERVICE" '$1 == service { found=1 } END { exit !found }' <<< "$units"; then
+        error "В системе уже есть каталог или unit zapret2. Установка прервана, чтобы сохранить существующие настройки."
+        return 1
+    fi
+
+    command -v curl >/dev/null 2>&1 || packages+=(ca-certificates curl)
+    command -v nft >/dev/null 2>&1 || packages+=(nftables)
+    command -v nslookup >/dev/null 2>&1 || packages+=(dnsutils)
+    if (( ${#packages[@]} )); then
+        step "Установка зависимостей zapret2..."
+        if ! apt-get update || ! apt-get install -y "${packages[@]}"; then
+            error "Не удалось установить зависимости zapret2."
+            return 1
+        fi
+    fi
+    check_command curl && check_command nft || return 1
+    tables="$(nft list tables)" || return 1
+    if grep -Fxq "table inet $ZAPRET_NFT_TABLE" <<< "$tables"; then
+        error "Таблица nftables $ZAPRET_NFT_TABLE уже существует."
+        return 1
+    fi
+
+    staging="$(mktemp -d /opt/.remnasuper-zapret2.XXXXXX)" || return 1
+    trap '
+        if [[ "$deployed" == 1 && "$installed" == 0 ]]; then
+            _uninstall_zapret || error "Автоматический откат не завершён. Проверьте состояние zapret2."
+        fi
+        rm -rf --one-file-system -- "$staging"
+    ' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    release_url="$ZAPRET_RELEASES_URL/$ZAPRET_RELEASE/zapret2-$ZAPRET_RELEASE.tar.gz"
+    source_dir="$staging/zapret2-$ZAPRET_RELEASE"
+    step "Загрузка zapret2 $ZAPRET_RELEASE и проверка SHA-256..."
+    if ! curl --fail --silent --show-error --location --connect-timeout 10 --max-time 120 \
+            --output "$staging/zapret2.tar.gz" "$release_url" ||
+        ! printf '%s  %s\n' "$ZAPRET_RELEASE_SHA256" "$staging/zapret2.tar.gz" | sha256sum --check --status ||
+        ! tar -xzf "$staging/zapret2.tar.gz" --no-same-owner -C "$staging"; then
+        error "Не удалось загрузить, проверить или распаковать релиз zapret2."
+        return 1
+    fi
+
+    if [[ ! -f "$source_dir/install_bin.sh" || ! -f "$source_dir/config.default" ||
+          ! -x "$source_dir/blockcheck2.sh" || ! -x "$source_dir/init.d/sysv/zapret2" ||
+          ! -f "$source_dir/init.d/systemd/$ZAPRET_SERVICE" ]]; then
+        error "В релизе zapret2 отсутствуют обязательные файлы."
+        return 1
+    fi
+
+    step "Подготовка системной службы zapret2..."
+    if ! env -u ZAPRET_BASE bash "$source_dir/install_bin.sh" ||
+        [[ ! -x "$source_dir/nfq2/nfqws2" || ! -x "$source_dir/mdig/mdig" ]] ||
+        ! sed -e 's/^NFQWS2_ENABLE=0$/NFQWS2_ENABLE=1/' \
+            -e 's/^DISABLE_IPV6=1$/DISABLE_IPV6=0/' "$source_dir/config.default" > "$source_dir/config" ||
+        ! printf '\nFWTYPE=nftables\nZAPRET_NFT_TABLE=%s\n' "$ZAPRET_NFT_TABLE" >> "$source_dir/config" ||
+        ! bash -n "$source_dir/config" ||
+        ! touch "$source_dir/${ZAPRET_MARKER##*/}" ||
+        ! mv -T --no-clobber -- "$source_dir" "$ZAPRET_DIR" || [[ -e "$source_dir" ]]; then
+        error "Не удалось подготовить файлы для установки zapret2."
+        return 1
+    fi
+    deployed=1
+
+    if ! ln -s -- "$ZAPRET_DIR/init.d/systemd/$ZAPRET_SERVICE" "$ZAPRET_UNIT_LINK" ||
+        ! systemctl daemon-reload || ! systemctl enable --now "$ZAPRET_SERVICE" || ! check_zapret_running; then
+        error "Не удалось запустить службу zapret2 и установить правила nftables."
+        return 1
+    fi
+    installed=1
+    success "Служба zapret2 запущена и включена в автозагрузку."
+
+    if [[ -f "$ZAPRET_PROXY_DIR/docker-compose.yml" || -f "$ZAPRET_LEGACY_DIR/docker-compose.yml" ]]; then
+        warn "Обнаружен прежний Docker-прокси. Сначала переключите правила Xray на прямой outbound и проверьте подключения, затем остановите старый Compose-проект."
+    fi
+)
+
 install_zapret() {
-    header "Установка ss-zapret2"
-    local env_file="$ZAPRET_DIR/.env"
-    local legacy_env_file=""
-    local legacy_compose_file=""
-    local legacy_was_running=0
-    local password
-    local health_status=""
-    local attempt
-    local required_variable
-    local node_network
-    local socks_port
+    local result=0
 
-    check_docker || { pause; return; }
-    check_command apt-get || { pause; return; }
-
-    node_network="$(docker inspect -f '{{.HostConfig.NetworkMode}}' remnanode 2>/dev/null || true)"
-    if [ "$node_network" != "host" ] && ! awk '
-        /^services:[[:space:]]*$/ { in_services=1; next }
-        in_services && /^[^[:space:]#][^:]*:/ { in_services=0 }
-        in_services && /^  remnanode:[[:space:]]*$/ { in_remnanode=1; next }
-        in_remnanode && /^  [A-Za-z0-9_.-]+:[[:space:]]*$/ { in_remnanode=0 }
-        in_remnanode && /^[[:space:]]*network_mode:[[:space:]]*["'\'']?host["'\'']?[[:space:]]*$/ { found=1 }
-        END { exit(found ? 0 : 1) }
-    ' "$COMPOSE_FILE" 2>/dev/null; then
-        error "RemnaNode не использует network_mode: host."
-        warn "Без host-сети Xray не сможет подключиться к локальному SOCKS5 на 127.0.0.1:1080."
-        pause
-        return
-    fi
-
-    step "Установка git, curl и openssl..."
-    if ! DEBIAN_FRONTEND=noninteractive apt-get update ||
-        ! DEBIAN_FRONTEND=noninteractive apt-get install -y git curl openssl; then
-        error "Не удалось установить зависимости ss-zapret2."
-        pause
-        return
-    fi
-
-    if [ -d "$ZAPRET_LEGACY_DIR" ] && [ "$ZAPRET_LEGACY_DIR" != "$ZAPRET_DIR" ]; then
-        [ -f "$ZAPRET_LEGACY_DIR/.env" ] && legacy_env_file="$ZAPRET_LEGACY_DIR/.env"
-        if [ -f "$ZAPRET_LEGACY_DIR/docker-compose.yml" ]; then
-            legacy_compose_file="$ZAPRET_LEGACY_DIR/docker-compose.yml"
-            if (cd "$ZAPRET_LEGACY_DIR" && docker compose ps --status running -q 2>/dev/null | grep -q .); then
-                legacy_was_running=1
-            fi
-        fi
-        info "Обнаружена прежняя версия в $ZAPRET_LEGACY_DIR; её файлы будут сохранены."
-    fi
-
-    if [ -e "$ZAPRET_DIR" ] && [ ! -d "$ZAPRET_DIR/.git" ]; then
-        error "$ZAPRET_DIR уже существует, но не является репозиторием ss-zapret2."
-        pause
-        return
-    fi
-
-    if [ -d "$ZAPRET_DIR/.git" ]; then
-        step "Обновление существующего репозитория ss-zapret2..."
-        if ! git -C "$ZAPRET_DIR" pull --ff-only; then
-            error "Не удалось обновить ss-zapret2. Проверьте локальные изменения в $ZAPRET_DIR."
-            pause
-            return
-        fi
-    else
-        step "Клонирование vernette/ss-zapret2 в $ZAPRET_DIR..."
-        if ! git clone "$ZAPRET_REPO" "$ZAPRET_DIR"; then
-            error "Не удалось клонировать ss-zapret2."
-            pause
-            return
-        fi
-    fi
-
-    if [ ! -f "$ZAPRET_DIR/config" ]; then
-        step "Создание конфигурации zapret2 из config.default..."
-        cp "$ZAPRET_DIR/config.default" "$ZAPRET_DIR/config" || {
-            error "Не удалось создать $ZAPRET_DIR/config."
-            pause
-            return
-        }
-    else
-        info "Существующий конфиг zapret2 сохранён: $ZAPRET_DIR/config"
-    fi
-
-    if [ ! -f "$env_file" ]; then
-        if [ -n "$legacy_env_file" ]; then
-            step "Перенос настроек SOCKS5 и Shadowsocks из прежней версии..."
-            if ! cp "$legacy_env_file" "$env_file"; then
-                error "Не удалось перенести настройки из $legacy_env_file."
-                pause
-                return
-            fi
-        else
-            if ! password="$(openssl rand -hex 24)" || [ -z "$password" ]; then
-                error "Не удалось сгенерировать пароль для ss-zapret2."
-                pause
-                return
-            fi
-            step "Создание защищённого .env..."
-            {
-                printf "SS_PORT=8388\n"
-                printf "SOCKS_PORT=1080\n"
-                printf "SS_PASSWORD=%s\n" "$password"
-                printf "SS_ENCRYPT_METHOD=chacha20-ietf-poly1305\n"
-                printf "SS_TIMEOUT=300\n"
-                printf "SS_VERBOSE=0\n"
-            } > "$env_file"
-        fi
-    else
-        info "Существующий .env сохранён: $env_file"
-    fi
-
-    for required_variable in SS_PORT SOCKS_PORT SS_PASSWORD SS_ENCRYPT_METHOD SS_TIMEOUT; do
-        if ! grep -q "^${required_variable}=" "$env_file"; then
-            error "В $env_file отсутствует переменная $required_variable."
-            pause
-            return
-        fi
-    done
-    if ! grep -q '^SS_VERBOSE=' "$env_file"; then
-        printf "\nSS_VERBOSE=0\n" >> "$env_file"
-    fi
-    chmod 600 "$env_file"
-
-    socks_port="$(sed -n 's/^SOCKS_PORT=//p' "$env_file" | tail -n 1)"
-    if ! [[ "$socks_port" =~ ^[0-9]+$ ]] || [ "$socks_port" -lt 1 ] || [ "$socks_port" -gt 65535 ]; then
-        error "Некорректный SOCKS_PORT в $env_file: $socks_port"
-        pause
-        return
-    fi
-
-    step "Проверка Docker Compose конфигурации..."
-    if ! (cd "$ZAPRET_DIR" && docker compose config >/dev/null); then
-        error "Конфигурация Docker Compose ss-zapret2 содержит ошибку."
-        pause
-        return
-    fi
-
-    if [ -n "$legacy_compose_file" ]; then
-        step "Остановка прежней версии ss-zapret перед переходом на ss-zapret2..."
-        if ! (cd "$ZAPRET_LEGACY_DIR" && docker compose down --remove-orphans); then
-            error "Не удалось остановить прежний ss-zapret. Переход прерван, чтобы избежать конфликта портов."
-            pause
-            return
-        fi
-    fi
-
-    step "Загрузка образа и запуск ss-zapret2..."
-    if ! (cd "$ZAPRET_DIR" && docker compose pull && docker compose up -d); then
-        error "Не удалось запустить контейнер ss-zapret2."
-        if [ "$legacy_was_running" -eq 1 ] && (cd "$ZAPRET_LEGACY_DIR" && docker compose up -d); then
-            warn "Прежний ss-zapret автоматически запущен снова."
-        fi
-        pause
-        return
-    fi
-
-    step "Ожидание готовности $ZAPRET_CONTAINER..."
-    for ((attempt = 1; attempt <= 30; attempt++)); do
-        health_status="$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$ZAPRET_CONTAINER" 2>/dev/null || true)"
-        case "$health_status" in
-            healthy|running) break ;;
-            unhealthy|exited|dead) break ;;
-        esac
-        sleep 1
-    done
-
-    if [ "$health_status" != "healthy" ] && [ "$health_status" != "running" ]; then
-        error "Контейнер $ZAPRET_CONTAINER не готов. Статус: ${health_status:-неизвестен}."
-        (cd "$ZAPRET_DIR" && docker compose logs --tail 30) || true
-        if [ "$legacy_was_running" -eq 1 ]; then
-            (cd "$ZAPRET_DIR" && docker compose down --remove-orphans) || true
-            if (cd "$ZAPRET_LEGACY_DIR" && docker compose up -d); then
-                warn "Прежний ss-zapret автоматически запущен снова."
-            fi
-        fi
-        pause
-        return
-    fi
-    success "Контейнер $ZAPRET_CONTAINER запущен и готов."
-
-    if curl -4 --proxy "socks5h://127.0.0.1:${socks_port}" --connect-timeout 10 --max-time 20 -sS -o /dev/null https://www.youtube.com/; then
-        success "SOCKS5-прокси на 127.0.0.1:${socks_port} успешно прошёл проверку."
-    else
-        warn "SOCKS5 доступен, но проверка YouTube не прошла. Возможно, для провайдера потребуется подобрать стратегию через blockcheck2.sh."
-    fi
-
-    cat > "$ZAPRET_OUTBOUND_FILE" << EOF
-{
-  "tag": "zapret",
-  "protocol": "socks",
-  "settings": {
-    "servers": [
-      {
-        "address": "127.0.0.1",
-        "port": $socks_port
-      }
-    ]
-  },
-  "streamSettings": {
-    "network": "tcp",
-    "security": "none",
-    "tcpSettings": {
-      "header": {
-        "type": "none"
-      }
-    }
-  }
-}
-EOF
-    chmod 644 "$ZAPRET_OUTBOUND_FILE"
-
-    success "Установка ss-zapret2 завершена."
-    info "Outbound сохранён в $ZAPRET_OUTBOUND_FILE"
-    section "Готовый outbound для Xray"
-    printf "Добавьте этот объект в массив outbounds конфигурации Xray:\n\n"
-    cat "$ZAPRET_OUTBOUND_FILE"
-    printf "\n"
+    header "Установка системной службы zapret2"
+    with_zapret_lock _install_zapret || result=$?
     pause
+    return "$result"
 }

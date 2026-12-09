@@ -240,7 +240,10 @@ remove_remnasuper_tunnels() (
             _uninstall_psiphon || return 1
         fi
     done
-    if [[ -f "$ZAPRET_OUTBOUND_FILE" ]]; then
+    if is_managed_zapret; then
+        with_zapret_lock _uninstall_zapret || return 1
+    fi
+    if [[ -f "$ZAPRET_PROXY_OUTBOUND_FILE" ]]; then
         _uninstall_ss_zapret || return 1
     fi
     if [[ -f "$WARP_NATIVE_MARKER" ]]; then

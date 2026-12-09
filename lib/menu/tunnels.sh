@@ -7,7 +7,7 @@ show_tunnels_menu() {
     menu_item 1 "Управление Psiphon"
     menu_item 2 "Управление warp"
     menu_item 3 "Управление Tor"
-    menu_item 4 "Управление ss-zapret2"
+    menu_item 4 "Управление системным zapret2"
 
     menu_section "Навигация"
     menu_back_item

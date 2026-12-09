@@ -42,12 +42,12 @@ _write_zapret_strategy_to_config() {
     local tmp_file
 
     if [ ! -f "$config_file" ]; then
-        error "Конфигурация ss-zapret2 не найдена: $config_file"
+        error "Конфигурация zapret2 не найдена: $config_file"
         return 1
     fi
 
-    tmp_file="$(mktemp)" || {
-        error "Не удалось создать временный файл для конфигурации ss-zapret2."
+    tmp_file="$(mktemp "$ZAPRET_DIR/.config.XXXXXX")" || {
+        error "Не удалось создать временный файл для конфигурации zapret2."
         return 1
     }
 
@@ -55,7 +55,13 @@ _write_zapret_strategy_to_config() {
         /^NFQWS2_OPT="/ && !replaced {
             print "NFQWS2_OPT=\""
             print strategy_block
-            in_block=1
+            line=$0
+            sub(/^NFQWS2_OPT="/, "", line)
+            if (line ~ /"[[:space:]]*$/) {
+                print "\""
+            } else {
+                in_block=1
+            }
             replaced=1
             next
         }
@@ -84,13 +90,13 @@ _write_zapret_strategy_to_config() {
         return 1
     fi
 
-    if ! backup_config_file "$config_file" backup_file || ! mv "$tmp_file" "$config_file"; then
+    if ! chmod --reference="$config_file" "$tmp_file" || ! backup_config_file "$config_file" backup_file || ! mv -T -- "$tmp_file" "$config_file"; then
         rm -f "$tmp_file"
-        error "Не удалось сохранить новую конфигурацию ss-zapret2."
+        error "Не удалось сохранить новую конфигурацию zapret2."
         return 1
     fi
 
-    ZAPRET_APPLIED_CONFIG_BACKUP="$backup_file"
+    config_backup="$backup_file"
     return 0
 }
 
@@ -169,22 +175,18 @@ apply_zapret_strategy_from_log() {
     done
     strategy_block="${strategy_block%$'\n'}"
 
-    if ! _write_zapret_strategy_to_config "$strategy_block"; then
-        return 1
-    fi
-
-    success "Найденная стратегия автоматически записана в NFQWS2_OPT."
-    printf "\n${CYAN}Применённая конфигурация:${NC}\n%s\n" "$strategy_block"
-    return 0
+    _activate_zapret_strategy "$strategy_block" || return 1
+    section "Применённая стратегия"
+    printf '%s\n' "$strategy_block"
 }
 
 show_current_zapret_strategy() {
-    header "Текущая стратегия ss-zapret2"
+    header "Текущая стратегия zapret2"
     local config_file="$ZAPRET_DIR/config"
     local current_strategy
 
     if [ ! -f "$config_file" ]; then
-        error "Конфигурация ss-zapret2 не найдена: $config_file"
+        error "Конфигурация zapret2 не найдена: $config_file"
         pause
         return
     fi
@@ -204,21 +206,14 @@ show_current_zapret_strategy() {
     pause
 }
 
-install_zapret_strategy_manually() {
-    header "Ручная установка стратегии ss-zapret2"
+_install_zapret_strategy_manually() (
     local config_file="$ZAPRET_DIR/config"
     local strategy_file
     local current_strategy
     local strategy_block
     local editor
 
-    check_docker || { pause; return; }
-
-    if [ ! -f "$config_file" ]; then
-        error "Конфигурация ss-zapret2 не найдена: $config_file"
-        pause
-        return
-    fi
+    check_zapret_installation || return 1
 
     if command -v nano >/dev/null 2>&1; then
         editor="nano"
@@ -228,182 +223,158 @@ install_zapret_strategy_manually() {
         editor="vi"
     else
         error "Текстовый редактор не найден. Установите nano и повторите попытку."
-        pause
-        return
+        return 1
     fi
 
     if ! current_strategy="$(_read_zapret_strategy_from_config "$config_file")"; then
         error "Параметр NFQWS2_OPT не найден или имеет некорректный формат в $config_file."
-        pause
-        return
+        return 1
     fi
 
     strategy_file="$(mktemp)" || {
         error "Не удалось создать временный файл для ручной стратегии."
-        pause
-        return
+        return 1
     }
-    chmod 600 "$strategy_file"
-    printf "%s\n" "$current_strategy" > "$strategy_file"
+    trap 'rm -f -- "$strategy_file"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    printf '%s\n' "$current_strategy" > "$strategy_file" || return 1
 
     info "Открывается редактор $editor. Укажите только параметры стратегии, без NFQWS2_OPT= и внешних кавычек."
     if ! "$editor" "$strategy_file"; then
-        rm -f "$strategy_file"
         warn "Редактирование отменено. Конфигурация не изменена."
-        pause
-        return
+        return 0
     fi
 
     if ! grep -q '[^[:space:]]' "$strategy_file"; then
-        rm -f "$strategy_file"
         error "Стратегия не может быть пустой. Конфигурация не изменена."
-        pause
-        return
+        return 1
     fi
 
-    strategy_block="$(tr -d '\r' < "$strategy_file")"
-    rm -f "$strategy_file"
+    strategy_block="$(tr -d '\r' < "$strategy_file")" || return 1
 
     if [[ "$strategy_block" == *'"'* ]] || [[ "$strategy_block" == *'`'* ]] ||
         [[ "$strategy_block" == *'$'* ]] || [[ "$strategy_block" == *\\* ]] ||
         [[ "$strategy_block" == *';'* ]] || [[ "$strategy_block" == *'|'* ]] ||
         [[ "$strategy_block" == *'&'* ]]; then
         error "Стратегия содержит недопустимые управляющие символы. Конфигурация не изменена."
-        pause
-        return
+        return 1
     fi
 
     if ! printf "%s\n" "$strategy_block" | awk '
         NF && $0 !~ /^[[:space:]]*--/ { exit 1 }
     '; then
         error "Каждая непустая строка стратегии должна начинаться с '--'. Конфигурация не изменена."
-        pause
-        return
+        return 1
     fi
 
     if [ "$strategy_block" = "$current_strategy" ]; then
         info "Стратегия не была изменена."
-        pause
-        return
+        return 0
     fi
 
-    ZAPRET_APPLIED_CONFIG_BACKUP=""
-    step "Проверка и сохранение ручной стратегии..."
-    if ! _write_zapret_strategy_to_config "$strategy_block"; then
-        pause
-        return
+    trap '' INT TERM
+    _activate_zapret_strategy "$strategy_block"
+)
+
+_activate_zapret_strategy() {
+    local strategy_block="$1"
+    local config_backup
+    local restore_file
+    local was_running=0
+
+    if systemctl is-active --quiet "$ZAPRET_SERVICE"; then
+        was_running=1
+    fi
+    _write_zapret_strategy_to_config "$strategy_block" || return 1
+    if systemctl restart "$ZAPRET_SERVICE" && check_zapret_running; then
+        success "Стратегия применена, служба zapret2 запущена."
+        return 0
     fi
 
-    step "Перезапуск ss-zapret2 с новой стратегией..."
-    if (cd "$ZAPRET_DIR" && docker compose restart) && ensure_ss_zapret_running; then
-        success "Ручная стратегия применена, контейнер ss-zapret2 запущен и готов."
-        pause
-        return
+    warn "Служба не запустилась с новой стратегией. Восстановление предыдущей конфигурации..."
+    restore_file="$(mktemp "$ZAPRET_DIR/.config.XXXXXX")" || return 1
+    if ! cp -p -- "$config_backup" "$restore_file" || ! mv -T -- "$restore_file" "$ZAPRET_DIR/config"; then
+        rm -f -- "$restore_file"
+        error "Не удалось восстановить конфигурацию. Резервная копия: $config_backup"
+        return 1
     fi
 
-    warn "Контейнер не запустился с новой стратегией. Восстановление предыдущей конфигурации..."
-    if [ -f "$ZAPRET_APPLIED_CONFIG_BACKUP" ] &&
-        cp "$ZAPRET_APPLIED_CONFIG_BACKUP" "$config_file" &&
-        (cd "$ZAPRET_DIR" && docker compose restart) &&
-        ensure_ss_zapret_running; then
-        error "Ручная стратегия не применена: предыдущая конфигурация автоматически восстановлена."
-    else
-        error "Не удалось запустить новую стратегию и автоматически восстановить предыдущую конфигурацию."
+    if [[ "$was_running" == 1 ]]; then
+        if ! systemctl restart "$ZAPRET_SERVICE" || ! check_zapret_running; then
+            error "Предыдущая конфигурация восстановлена, но службу запустить не удалось."
+            return 1
+        fi
+    elif ! systemctl stop "$ZAPRET_SERVICE"; then
+        error "Предыдущая конфигурация восстановлена, но службу остановить не удалось."
+        return 1
     fi
+    error "Новая стратегия не применена. Предыдущая конфигурация восстановлена."
+    return 1
+}
+
+_search_zapret_strategy() (
+    local search_log
+    local was_running=0
+    local apply_status=0
+
+    check_zapret_installation && check_command tee || return 1
+    if [[ ! -x "$ZAPRET_DIR/blockcheck2.sh" || ! -x "$ZAPRET_DIR/nfq2/nfqws2" ||
+          ! -x "$ZAPRET_DIR/mdig/mdig" ]]; then
+        error "В установке zapret2 отсутствуют компоненты blockcheck2."
+        return 1
+    fi
+
+    search_log="$(mktemp)" || return 1
+    trap '
+        result=$?
+        trap "" INT TERM
+        rm -f -- "$search_log"
+        if [[ "$was_running" == 1 ]] &&
+            ! check_zapret_running &&
+            { ! systemctl restart "$ZAPRET_SERVICE" || ! check_zapret_running; }; then
+            error "Не удалось восстановить работу zapret2 после поиска."
+            result=1
+        fi
+        exit "$result"
+    ' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+
+    if systemctl is-active --quiet "$ZAPRET_SERVICE"; then
+        was_running=1
+        step "Временная остановка zapret2..."
+        systemctl stop "$ZAPRET_SERVICE" || return 1
+    fi
+
+    step "Запуск интерактивного blockcheck2 на сервере..."
+    if ! (cd "$ZAPRET_DIR" && LC_ALL=C ./blockcheck2.sh) |& tee "$search_log"; then
+        error "Blockcheck2 завершился с ошибкой. Стратегия не изменена."
+        return 1
+    fi
+
+    trap '' INT TERM
+    apply_zapret_strategy_from_log "$search_log" || apply_status=$?
+    if [[ "$apply_status" == 2 ]]; then
+        return 0
+    fi
+    return "$apply_status"
+)
+
+install_zapret_strategy_manually() {
+    local result=0
+
+    header "Ручная установка стратегии zapret2"
+    with_zapret_lock _install_zapret_strategy_manually || result=$?
     pause
+    return "$result"
 }
 
 search_zapret_strategy() {
-    header "Поиск стратегии ss-zapret2"
-    local interrupted=0
-    local search_status
-    local restart_status
-    local apply_status=2
-    local search_log
-    local rollback_status=1
+    local result=0
 
-    ZAPRET_APPLIED_CONFIG_BACKUP=""
-
-    ensure_ss_zapret_running || { pause; return; }
-    check_command tee || { pause; return; }
-
-    step "Проверка компонентов blockcheck2..."
-    if ! (cd "$ZAPRET_DIR" && docker compose exec "$ZAPRET_SERVICE" sh -c "
-        [ -x '$ZAPRET_CONTAINER_DIR/nfq2/nfqws2' ] && [ -x '$ZAPRET_CONTAINER_DIR/mdig/mdig' ]
-    "); then
-        error "В контейнере отсутствуют nfqws2 или mdig. Обновите образ через пункт установки ss-zapret2."
-        pause
-        return
-    fi
-
-    if ! (cd "$ZAPRET_DIR" && docker compose exec "$ZAPRET_SERVICE" sh -c '
-        command -v nslookup >/dev/null 2>&1 || command -v host >/dev/null 2>&1
-    '); then
-        step "Установка bind-tools внутри контейнера для blockcheck2..."
-        if ! (cd "$ZAPRET_DIR" && docker compose exec "$ZAPRET_SERVICE" apk add --no-cache bind-tools); then
-            error "Не удалось установить bind-tools внутри контейнера ss-zapret2."
-            pause
-            return
-        fi
-    fi
-
-    step "Остановка zapret2 перед поиском стратегии..."
-    if ! (cd "$ZAPRET_DIR" && docker compose exec "$ZAPRET_SERVICE" sh "$ZAPRET_CONTAINER_DIR/init.d/sysv/zapret2" stop); then
-        error "Не удалось остановить zapret2 внутри контейнера."
-        pause
-        return
-    fi
-
-    search_log="$(mktemp)" || {
-        error "Не удалось создать временный файл для результата blockcheck2."
-        (cd "$ZAPRET_DIR" && docker compose restart) || true
-        pause
-        return
-    }
-
-    step "Запуск интерактивного blockcheck2.sh..."
-    trap 'interrupted=1' INT
-    (cd "$ZAPRET_DIR" && docker compose exec -T "$ZAPRET_SERVICE" sh "$ZAPRET_CONTAINER_DIR/blockcheck2.sh") 2>&1 | tee "$search_log"
-    search_status="${PIPESTATUS[0]}"
-    trap - INT
-
-    if [ "$interrupted" -eq 0 ] && [ "$search_status" -eq 0 ]; then
-        step "Автоматическое применение найденной стратегии..."
-        apply_zapret_strategy_from_log "$search_log"
-        apply_status=$?
-    fi
-    rm -f "$search_log"
-
-    step "Повторный запуск ss-zapret2..."
-    if (cd "$ZAPRET_DIR" && docker compose restart) && ensure_ss_zapret_running; then
-        restart_status=0
-    else
-        restart_status=1
-    fi
-
-    if [ "$restart_status" -ne 0 ] && [ "$apply_status" -eq 0 ] &&
-        [ -f "$ZAPRET_APPLIED_CONFIG_BACKUP" ]; then
-        warn "Новая стратегия не запустилась. Восстановление предыдущей конфигурации..."
-        if cp "$ZAPRET_APPLIED_CONFIG_BACKUP" "$ZAPRET_DIR/config" &&
-            (cd "$ZAPRET_DIR" && docker compose restart) && ensure_ss_zapret_running; then
-            rollback_status=0
-        fi
-    fi
-
-    if [ "$restart_status" -ne 0 ] && [ "$rollback_status" -eq 0 ]; then
-        error "Новая стратегия не применена: предыдущая конфигурация автоматически восстановлена."
-    elif [ "$restart_status" -ne 0 ]; then
-        error "Поиск завершён, но контейнер ss-zapret2 не удалось перезапустить."
-    elif [ "$interrupted" -eq 1 ] || [ "$search_status" -gt 128 ]; then
-        warn "Поиск стратегии прерван. Контейнер ss-zapret2 снова запущен."
-    elif [ "$search_status" -eq 0 ] && [ "$apply_status" -eq 0 ]; then
-        success "Поиск завершён, найденная стратегия применена, ss-zapret2 перезапущен."
-    elif [ "$search_status" -eq 0 ] && [ "$apply_status" -eq 2 ]; then
-        success "Поиск завершён. Изменение стратегии не потребовалось, ss-zapret2 перезапущен."
-    elif [ "$search_status" -eq 0 ]; then
-        error "Поиск завершён, но автоматически применить стратегию не удалось."
-    else
-        error "blockcheck2.sh завершился с ошибкой: $search_status"
-    fi
+    header "Поиск стратегии zapret2"
+    with_zapret_lock _search_zapret_strategy || result=$?
     pause
+    return "$result"
 }
