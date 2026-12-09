@@ -5,11 +5,12 @@ show_vps_setup_menu() {
     show_brand "Настройка VPS"
 
     menu_item 1 "Сгенерировать ssh-ключ и отключить вход по паролю"
-    menu_item 2 "apt update && apt upgrade"
-    menu_item 3 "Отключить IPv6"
-    menu_item 4 "Установить fail2ban"
-    menu_item 5 "Ограничить исходящий SMTP"
-    menu_item 6 "Настройка ufw"
+    menu_item 2 "Настроить зеркало репозитория"
+    menu_item 3 "apt update && apt upgrade"
+    menu_item 4 "Отключить IPv6"
+    menu_item 5 "Установить fail2ban"
+    menu_item 6 "Ограничить исходящий SMTP"
+    menu_item 7 "Настройка ufw"
 
     menu_section "Навигация"
     menu_back_item
@@ -24,17 +25,20 @@ vps_setup_menu() {
             1) run_action "Сгенерировать ssh-ключ и отключить вход по паролю" \
                 "Будет сохранена резервная копия sshd_config. Для выбранного пользователя будет создан ключ Ed25519. Открытый ключ будет добавлен в ~/.ssh/authorized_keys, а закрытый будет временно доступен этому пользователю для скачивания по SCP. После проверки входа с новым ключом программа отключит парольную и интерактивную аутентификацию для всех пользователей и перечитает настройки ssh.service. Пользователи, у которых есть только пароль, потеряют возможность заново подключиться. Оставьте текущий сеанс открытым до завершения." \
                 configure_ssh_key_login ;;
-            2) run_action "apt update && apt upgrade" \
+            2) run_action "Настроить зеркало репозитория" \
+                "GeoIP-сервис Canonical определит страну по внешнему IP VPS. RemnaSuper сохранит копии изменяемых файлов APT, заменит распознанные адреса основного архива Debian или Ubuntu на зеркало этой страны и загрузит индексы пакетов. При ошибке APT исходные файлы будут восстановлены." \
+                configure_apt_mirror; pause ;;
+            3) run_action "apt update && apt upgrade" \
                 "Будут обновлены пакеты системы и установлены cron, mc и wget. После успешного обновления VPS автоматически перезагрузится; подключения прервутся." \
                 initial_setup ;;
-            3) run_action "Отключить IPv6" \
+            4) run_action "Отключить IPv6" \
                 "Если есть правила IPv6 в UFW, RemnaSuper сохранит резервную копию /etc/ufw/user6.rules, удалит пользовательские правила и применит изменения при активном UFW с поддержкой IPv6. Затем создаст /etc/sysctl.d/zzzz-remnasuper-disable-ipv6.conf и отключит IPv6 сразу и после перезагрузки. SSH-сеансы и другие подключения по IPv6 могут оборваться." \
                 disable_ipv6 ;;
-            4) run_action "Установка fail2ban" \
+            5) run_action "Установка fail2ban" \
                 "Будет установлен fail2ban, включена защита SSH с четырьмя попытками входа за 10 минут и блокировкой на один час, после чего сервис будет добавлен в автозапуск и запущен." \
                 install_fail2ban ;;
-            5) smtp_egress_menu ;;
-            6) ufw_menu ;;
+            6) smtp_egress_menu ;;
+            7) ufw_menu ;;
             0) return ;;
         esac
     done

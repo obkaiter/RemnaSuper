@@ -10,6 +10,9 @@ fi
 
 INSTALL_DIR="/opt/RemnaSuper"
 BACKUP_DIR="$INSTALL_DIR/backups"
+APT_CONFIG_DIR="/etc/apt"
+APT_GEOIP_URL="https://geoip.ubuntu.com/lookup"
+APT_MIRROR_LOCK="/run/remnasuper-apt-mirror.lock"
 COMMAND_LINK="/usr/local/bin/rs"
 GITHUB_REPO="obkaiter/RemnaSuper"
 GITHUB_BRANCH="${REMNASUPER_BRANCH:-main}"

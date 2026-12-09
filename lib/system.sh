@@ -9,6 +9,7 @@ _remnasuper_load_system_modules() {
     source "$module_dir/ufw.sh"
     source "$module_dir/node_port.sh"
     source "$module_dir/provisioning.sh"
+    source "$module_dir/apt_mirror.sh"
     source "$module_dir/relay_deploy.sh"
     source "$module_dir/relay.sh"
     source "$module_dir/relay_bandwidth.sh"
