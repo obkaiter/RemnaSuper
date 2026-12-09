@@ -11,10 +11,11 @@ show_diagnostics_menu() {
     menu_item 5 "Проверить доступность сервисов"
     menu_item 6 "iperf3 до российских серверов"
     menu_item 7 "Проверить CPU steal"
+    menu_item 8 "Проверить доступность узла"
 
     menu_section "Логи"
-    menu_item 8 "Просмотр xlogs"
-    menu_item 9 "Просмотр логов Xray"
+    menu_item 9 "Просмотр xlogs"
+    menu_item 10 "Просмотр логов Xray"
 
     menu_section "Навигация"
     menu_back_item
@@ -47,10 +48,13 @@ diagnostics_menu() {
             7) run_action "Проверить CPU steal" \
                 "RemnaSuper дважды прочитает статистику Linux из /proc/stat с интервалом 5 секунд и покажет долю времени, которую гипервизор отнял у виртуальных процессоров." \
                 run_cpu_steal ;;
-            8) run_action "Просмотр xlogs" \
+            8) run_action "Проверить доступность узла" \
+                "RemnaSuper проверит указанный IPv4-адрес и TCP-порт исходящими ICMP, UDP и TCP-пробами, включая TLS с указанным SNI. Для определения публичного IPv4 будет запрос к api.ipify.org. При необходимости APT скачает и установит недостающие системные пакеты. Отчёт с адресами, интерфейсами и маршрутами будет сохранён в текущем каталоге. Входящие порты открываться не будут." \
+                run_node_network_check ;;
+            9) run_action "Просмотр xlogs" \
                 "Будет выполнена команда docker exec remnanode xlogs. Для выхода нажмите Ctrl+C." \
                 view_xlogs ;;
-            9) run_action "Просмотр логов Xray" \
+            10) run_action "Просмотр логов Xray" \
                 "Будет выполнена команда tail -f /var/log/remnanode/access.log. Для выхода нажмите Ctrl+C." \
                 view_xray_logs ;;
             0) return ;;
