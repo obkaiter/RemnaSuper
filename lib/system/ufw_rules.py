@@ -50,9 +50,10 @@ def show_rules(active, groups):
         print("Пользовательских правил нет.")
         return
 
-    print()
-    print(f"{'':5}{'To':27}{'Action':12}From")
-    print(f"{'':5}{'--':27}{'------':12}----")
+    rows = [
+        ("", "To", "Action", "From", "COMMENT"),
+        ("", "--", "------", "----", "-------"),
+    ]
     for number, (rule, *_) in enumerate(groups, 1):
         incoming = rule.interface_in if not rule.forward else rule.interface_out
         outgoing = rule.interface_out if not rule.forward else rule.interface_in
@@ -62,10 +63,22 @@ def show_rules(active, groups):
         source = rule_endpoint(rule.src, rule.sport, rule.sapp, protocol, address_protocol, outgoing)
         direction = "FWD" if rule.forward else rule.direction.upper()
         action = f"{rule.action.upper()} {direction}"
-        suffix = f" ({rule.logtype})" if rule.logtype else ""
-        if rule.comment:
-            suffix += f" # {rule.get_comment()}"
-        print(safe_text(f"[{number:2}] {destination:26} {action:12}{source}{suffix}"))
+        if rule.logtype:
+            source += f" ({rule.logtype})"
+        comment = rule.get_comment() if rule.comment else ""
+        rows.append((f"[{number:2}]", destination, action, source, comment))
+
+    number_width, destination_width, action_width, source_width = (
+        max(minimum, max(map(len, column)))
+        for minimum, column in zip((4, 26, 11, 4), zip(*rows))
+    )
+    print()
+    for number, destination, action, source, comment in rows:
+        line = (
+            f"{number:{number_width}} {destination:{destination_width}} "
+            f"{action:{action_width}} {source:{source_width}}  {comment}"
+        )
+        print(safe_text(line).rstrip())
 
 
 def port_matches(specification, port):
